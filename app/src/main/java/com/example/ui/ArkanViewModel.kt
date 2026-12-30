@@ -172,12 +172,12 @@ class ArkanViewModel(application: Application) : AndroidViewModel(application) {
             aspectRatio = ratio,
             hasDefaultEnding = defaultEndingEnabled.value,
         )
+        openProject(project)
+        if (initialTool != EditorTool.NONE) {
+            _uiState.update { it.copy(activeTool = initialTool) }
+        }
         viewModelScope.launch {
             projectRepo.save(project)
-            openProject(project)
-            if (initialTool != EditorTool.NONE) {
-                _uiState.update { it.copy(activeTool = initialTool) }
-            }
         }
     }
 

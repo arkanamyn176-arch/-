@@ -114,18 +114,31 @@ fun ExportSettingsSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             ExportResolution.entries.forEach { res ->
-                                FilterChip(
-                                    selected = settings.resolution == res,
+                                val selected = settings.resolution == res
+                                Surface(
                                     onClick = { onSettingsChange(settings.copy(resolution = res)) },
-                                    label = { Text(res.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ArkanCyan,
-                                        selectedLabelColor = ArkanCyanDark,
-                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) ArkanCyan else ArkanSurfaceCard,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(48.dp)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selected) ArkanCyan else ArkanBorder,
+                                            shape = RoundedCornerShape(10.dp),
+                                        )
                                         .testTag("export_res_${res.label}"),
-                                )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = res.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) ArkanCyanDark else ArkanTextPrimary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -61,7 +61,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,11 +84,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -508,6 +512,25 @@ private fun PreviewCanvas(
             }
         }
 
+        // Filter Tint Overlay (ensures instant feedback on Video & Canvas clips)
+        val filterTint = when (project.filterPreset) {
+            FilterPreset.CINEMA -> Color(0x28FF9800)
+            FilterPreset.VIVID -> Color(0x1E00E5D4)
+            FilterPreset.MONO -> Color(0x55222222)
+            FilterPreset.COOL -> Color(0x2A38BDF8)
+            FilterPreset.WARM -> Color(0x2AF59E0B)
+            FilterPreset.MOODY -> Color(0x380F172A)
+            FilterPreset.VINTAGE -> Color(0x2A92400E)
+            FilterPreset.NONE -> Color.Transparent
+        }
+        if (filterTint != Color.Transparent) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(filterTint)
+            )
+        }
+
         // Effect Overlays
         when (project.effectPreset) {
             EffectPreset.VIGNETTE -> Box(
@@ -551,94 +574,104 @@ private fun PreviewCanvas(
             EffectPreset.NONE -> Unit
         }
 
-        // Overlay Image Track
-        project.clips
-            .filter { it.trackType == TrackType.OVERLAY && playheadMs in it.startMs..it.endMs }
-            .forEach { ov ->
-                val xPx = (ov.posX * stageWidthPx - 44f).roundToInt()
-                val yPx = (ov.posY * stageHeightPx - 44f).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(xPx, yPx) }
-                        .size(88.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(
-                            width = if (ov.id == selectedClipId) 2.dp else 1.dp,
-                            color = if (ov.id == selectedClipId) ArkanCyan else Color.White.copy(alpha = 0.4f),
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        .pointerInput(ov.id, stageWidthPx, stageHeightPx) {
-                            detectDragGestures(
-                                onDragStart = { onSelectClip(ov.id) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val newX = ov.posX + (dragAmount.x / stageWidthPx)
-                                    val newY = ov.posY + (dragAmount.y / stageHeightPx)
-                                    onMoveOverlay(ov.id, newX, newY, false)
+        // Use LTR coordinate space for dragging overlays so touch drag matches finger 1:1 in Arabic RTL mode
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Overlay Image Track
+                project.clips
+                    .filter { it.trackType == TrackType.OVERLAY && playheadMs in it.startMs..it.endMs }
+                    .forEach { ov ->
+                        var localX by remember(ov.id, ov.posX) { mutableStateOf(ov.posX) }
+                        var localY by remember(ov.id, ov.posY) { mutableStateOf(ov.posY) }
+                        val xPx = ((localX * stageWidthPx) - 44f).roundToInt().coerceAtLeast(0)
+                        val yPx = ((localY * stageHeightPx) - 44f).roundToInt().coerceAtLeast(0)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset { IntOffset(xPx, yPx) }
+                                .size(88.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = if (ov.id == selectedClipId) 2.dp else 1.dp,
+                                    color = if (ov.id == selectedClipId) ArkanCyan else Color.White.copy(alpha = 0.4f),
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .pointerInput(ov.id, stageWidthPx, stageHeightPx) {
+                                    detectDragGestures(
+                                        onDragStart = { onSelectClip(ov.id) },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            localX = (localX + dragAmount.x / stageWidthPx).coerceIn(0.08f, 0.92f)
+                                            localY = (localY + dragAmount.y / stageHeightPx).coerceIn(0.08f, 0.92f)
+                                        },
+                                        onDragEnd = {
+                                            onMoveOverlay(ov.id, localX, localY, true)
+                                        },
+                                    )
                                 }
-                            )
+                        ) {
+                            ov.uriString?.let { u ->
+                                AsyncImage(
+                                    model = Uri.parse(u),
+                                    contentDescription = ov.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
-                ) {
-                    ov.uriString?.let { u ->
-                        AsyncImage(
-                            model = Uri.parse(u),
-                            contentDescription = ov.label,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
                     }
-                }
-            }
 
-        // Draggable Text & Sticker Track Overlays
-        project.clips
-            .filter { it.trackType == TrackType.TEXT && playheadMs in it.startMs..it.endMs }
-            .forEach { textClip ->
-                var localX by remember(textClip.id, textClip.posX) { mutableStateOf(textClip.posX) }
-                var localY by remember(textClip.id, textClip.posY) { mutableStateOf(textClip.posY) }
-                val isSelected = textClip.id == selectedClipId
+                // Draggable Text & Sticker Track Overlays
+                project.clips
+                    .filter { it.trackType == TrackType.TEXT && playheadMs in it.startMs..it.endMs }
+                    .forEach { textClip ->
+                        var localX by remember(textClip.id, textClip.posX) { mutableStateOf(textClip.posX) }
+                        var localY by remember(textClip.id, textClip.posY) { mutableStateOf(textClip.posY) }
+                        val isSelected = textClip.id == selectedClipId
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset {
-                            IntOffset(
-                                x = ((localX * stageWidthPx) - 90f).roundToInt().coerceAtLeast(0),
-                                y = ((localY * stageHeightPx) - 28f).roundToInt().coerceAtLeast(0),
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset {
+                                    IntOffset(
+                                        x = ((localX * stageWidthPx) - 85f).roundToInt().coerceAtLeast(0),
+                                        y = ((localY * stageHeightPx) - 24f).roundToInt().coerceAtLeast(0),
+                                    )
+                                }
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSelected) Color(0x66000000) else Color(0x40000000))
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 0.dp,
+                                    color = if (isSelected) ArkanCyan else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .clickable { onSelectClip(textClip.id) }
+                                .pointerInput(textClip.id, stageWidthPx, stageHeightPx) {
+                                    detectDragGestures(
+                                        onDragStart = { onSelectClip(textClip.id) },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            localX = (localX + dragAmount.x / stageWidthPx).coerceIn(0.08f, 0.92f)
+                                            localY = (localY + dragAmount.y / stageHeightPx).coerceIn(0.08f, 0.92f)
+                                        },
+                                        onDragEnd = {
+                                            onMoveOverlay(textClip.id, localX, localY, true)
+                                        },
+                                    )
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = textClip.textContent,
+                                color = Color(textClip.textColorHex),
+                                fontSize = textClip.fontSizeSp.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
                             )
                         }
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) Color(0x66000000) else Color(0x40000000))
-                        .border(
-                            width = if (isSelected) 1.5.dp else 0.dp,
-                            color = if (isSelected) ArkanCyan else Color.Transparent,
-                            shape = RoundedCornerShape(8.dp),
-                        )
-                        .clickable { onSelectClip(textClip.id) }
-                        .pointerInput(textClip.id, stageWidthPx, stageHeightPx) {
-                            detectDragGestures(
-                                onDragStart = { onSelectClip(textClip.id) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    localX = (localX + dragAmount.x / stageWidthPx).coerceIn(0.08f, 0.92f)
-                                    localY = (localY + dragAmount.y / stageHeightPx).coerceIn(0.08f, 0.92f)
-                                },
-                                onDragEnd = {
-                                    onMoveOverlay(textClip.id, localX, localY, true)
-                                },
-                            )
-                        }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = textClip.textContent,
-                        color = Color(textClip.textColorHex),
-                        fontSize = textClip.fontSizeSp.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                    }
             }
+        }
     }
 }
 
@@ -803,9 +836,48 @@ private fun MultiTrackTimeline(
     Column(
         modifier = modifier
             .background(ArkanBg)
-            .padding(vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        // Time Ruler Bar (LTR time axis matching CapCut)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Spacer(Modifier.width(74.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .horizontalScroll(scrollState)
+                        .pointerInput(project.totalDurationMs) {
+                            detectTapGestures { offset ->
+                                onSeek((offset.x / pxPerMs).toLong())
+                            }
+                        },
+                ) {
+                    Box(modifier = Modifier.width(trackWidth).fillMaxHeight()) {
+                        val maxTicks = (totalSec.toInt() / 2)
+                        for (i in 0..maxTicks) {
+                            val secMark = i * 2
+                            Text(
+                                text = MediaEngine.formatDurationShort(secMark * 1000L),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ArkanTextMuted,
+                                modifier = Modifier
+                                    .offset(x = pxPerSec * secMark.toFloat())
+                                    .padding(start = 2.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         val rows = listOf(
             Triple(TrackType.VIDEO, s.trackVideo, TrackVideo),
             Triple(TrackType.AUDIO, s.trackAudio, TrackAudio),
@@ -854,66 +926,66 @@ private fun MultiTrackTimeline(
 
                 Spacer(Modifier.width(6.dp))
 
-                // Scrollable Clip Strip
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ArkanSurface)
-                        .horizontalScroll(scrollState)
-                        .pointerInput(project.totalDurationMs) {
-                            detectDragGestures { change, _ ->
-                                change.consume()
-                                val targetMs = (change.position.x / pxPerMs).toLong()
-                                onSeek(targetMs)
-                            }
-                        },
-                ) {
-                    Box(modifier = Modifier.width(trackWidth).fillMaxHeight()) {
-                        clips.forEach { clip ->
-                            val startDp = pxPerSec * (clip.startMs / 1000f)
-                            val durDp = (pxPerSec * (clip.effectiveDurationMs / 1000f)).coerceAtLeast(38.dp)
-                            val selected = clip.id == selectedClipId
+                // Scrollable LTR Clip Strip so playhead & scrubbing move naturally left-to-right
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ArkanSurface)
+                            .horizontalScroll(scrollState)
+                            .pointerInput(project.totalDurationMs) {
+                                detectTapGestures { offset ->
+                                    onSeek((offset.x / pxPerMs).toLong())
+                                }
+                            },
+                    ) {
+                        Box(modifier = Modifier.width(trackWidth).fillMaxHeight()) {
+                            clips.forEach { clip ->
+                                val startDp = pxPerSec * (clip.startMs / 1000f)
+                                val durDp = (pxPerSec * (clip.effectiveDurationMs / 1000f)).coerceAtLeast(38.dp)
+                                val selected = clip.id == selectedClipId
 
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = startDp)
+                                        .width(durDp)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 3.dp, horizontal = 1.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(color.copy(alpha = if (muted) 0.28f else 0.72f))
+                                        .border(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color = if (selected) PlayheadWhite else color,
+                                            shape = RoundedCornerShape(7.dp),
+                                        )
+                                        .clickable {
+                                            onSelectClip(clip.id)
+                                            onSeek(clip.startMs)
+                                        }
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text(
+                                        text = clip.textContent.ifBlank { clip.label },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            // Playhead line
                             Box(
                                 modifier = Modifier
-                                    .offset(x = startDp)
-                                    .width(durDp)
+                                    .offset(x = pxPerSec * (playheadMs / 1000f))
+                                    .width(2.dp)
                                     .fillMaxHeight()
-                                    .padding(vertical = 3.dp, horizontal = 1.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(color.copy(alpha = if (muted) 0.28f else 0.72f))
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) PlayheadWhite else color,
-                                        shape = RoundedCornerShape(7.dp),
-                                    )
-                                    .clickable {
-                                        onSelectClip(clip.id)
-                                        onSeek(clip.startMs)
-                                    }
-                                    .padding(horizontal = 6.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                Text(
-                                    text = clip.textContent.ifBlank { clip.label },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                                    .background(PlayheadWhite),
+                            )
                         }
-
-                        // Playhead line
-                        Box(
-                            modifier = Modifier
-                                .offset(x = pxPerSec * (playheadMs / 1000f))
-                                .width(2.dp)
-                                .fillMaxHeight()
-                                .background(PlayheadWhite),
-                        )
                     }
                 }
             }
