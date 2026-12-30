@@ -1,0 +1,6 @@
+{
+  "name": "أركان تايم",
+  "description": "تطبيق تصميم ومونتاج فيديو احترافي محلي (Offline-first) بالعربية بدون علامة مائية أو اشتراكات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
